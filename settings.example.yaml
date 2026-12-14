@@ -1,0 +1,536 @@
+# 📡 free trading signals — daily picks: https://194-242-56-10.sslip.io/m/gh
+# tai-robot configuration
+# Copy this file to settings.yaml and fill in your values.
+# settings.yaml is gitignored to protect credentials.
+
+credentials:
+  user_id: "USER_ID"
+  # Password is read from env var CAPITAL_API_PASSWORD or Windows keyring.
+  # To store in keyring: python -c "import keyring; keyring.set_password('tai-robot', 'YOUR_USER_ID', 'YOUR_PASSWORD')"
+  authority_flag: 0          # 0=production, 1=test+production, 2=test only
+
+account:
+  # Leave empty to auto-detect from login response
+  branch: ""
+  account: ""
+
+trading:
+  mode: "paper"              # paper | semi_auto | full_auto
+  symbol: "TXFD0"            # "TXFD0" for 大台指 (TXF, pv=200), "MTXFD0" for 小台指 (MTX, pv=50)
+  market_no: 2               # 2=T-session futures, 7=full-session futures
+  default_qty: 1
+  order_type: "2"            # "2"=auto new/close
+  trade_type: 0              # 0=ROD, 1=IOC, 2=FOK
+  price_flag: 0              # 0=market, 1=limit
+  allow_live_override: false  # GUI only: mode_override.json may switch to "auto". Headless bots refuse auto/real from that file. A dashboard switch to auto is also refused while this is false.
+  # Per-bot opt-in for a dashboard switch into real orders (auto).
+  # Only a boolean true opts that bot in. Missing names stay off.
+  # allow_live_override: false still refuses the switch. Do not opt a
+  # bot in here unless that bot was explicitly allowed.
+  dashboard_auto_opt_in: {}
+  # Optional per-bot ceiling (NT$) for that switch. May only lower
+  # MAX_MODE_SWITCH_LOSS_LIMIT_NTD (NT$20,000, confirmed by Eric on
+  # 2026-11-02). A higher number is ignored.
+  mode_switch_max_loss_ntd: {}
+  # Per-bot: true when other real-order bots (or manual orders) trade the
+  # same product on this account. The account's one net row then never
+  # confirms this bot's fills; only its own seq-matched deal row does,
+  # and a missing one halts real orders instead of assuming a fill.
+  # A bot also does this on its own whenever the account net differs
+  # from its own position. Opted-in bots also deploy, resume and switch
+  # to auto past lots that running bots' own position logs account for.
+  # Only a boolean true opts in.
+  shared_book_opt_in: {}
+  # The real-order entry gate needs one lot's 原始保證金. Running bots
+  # download TAIFEX's margin table (one bot per host, every 3 h) into
+  # data/taifex_margin.json and post one Discord notice when it changes.
+  # false stops the download; the gate then uses that file's last copy or
+  # the built-in table, whichever TAIFEX dated later.
+  taifex_margin_sync: true
+  # Default real-order daily loss limit (NT$) offered by the deploy
+  # dialog and `run_bot_cli deploy --loss-limit`. The gate itself is
+  # per bot; this value is only the pre-fill. During the night session
+  # (15:00 to 05:00 TPE), a valid snapshot makes the counted loss
+  # net_now minus that snapshot. Otherwise, and at all other times, it
+  # is the full account net. The snapshot is the last read in 13:45 to
+  # 15:00 TPE of that trading day, seen by this process or restored
+  # from a same-key file that records that read time.
+  # NOT the same as risk.max_daily_loss below, which
+  # gates the backtest ExecutionEngine and never places a real order.
+  daily_loss_limit_ntd: 20000
+
+strategy:
+  name: "ma_crossover"
+  params:
+    fast_period: 5
+    slow_period: 20
+  bar_interval: 60           # seconds
+
+risk:
+  max_position: 2            # max contracts held
+  max_daily_loss: 20000      # TWD
+  max_drawdown_pct: 5.0      # percent of starting equity
+  order_rate_limit: 10       # max orders per minute
+
+logging:
+  level: "INFO"
+  log_dir: "logs"
+  trade_csv: "logs/trades.csv"
+
+notifications:
+  discord_bot_token: ""          # Discord bot token for live trading alerts
+  discord_channel_id: ""         # Discord channel ID to send notifications to
+  # Optional dedicated channels. Leave empty to send everything to
+  # discord_channel_id above.
+  discord_evolution_channel_id: ""    # 🧬 evolution logs (verdict / improvement / status)
+  discord_daily_report_channel_id: "" # 📊 daily transaction report
+  discord_regime_channel_id: ""      # 🔄 regime classification & strategy swap
+  discord_poster_channel_id: ""      # 🚀 release announcements (poster channel)
+  discord_poster_role_id: ""         # role to tag in release announcements
+
+ai:
+  provider: "anthropic"          # "anthropic" or "google"
+  anthropic_api_key: ""          # sk-ant-... (from console.anthropic.com)
+  google_api_key: ""             # AIza... (from aistudio.google.com/apikey)
+  model: ""                      # leave empty for default (Sonnet 4 / Gemini 3.8 Flash)
+  max_tokens: 16384
+  # Skip the post-load context recap when the loaded conversation already has
+  # more than this many messages.  A recap re-sends the full history; on long
+  # sessions that's expensive and rarely worth it.
+  recap_token_gate: 30
+  # When true, "heavy" tier calls (codegen, trade review, pine export) use the
+  # most capable model (gemini-3.1-pro-preview) instead of gemini-3.8-flash.
+  # Costs more. Env var ULTRA_MODE=1 overrides this at runtime. If Google
+  # renames/retires the preview model (404), calls fall back to the default.
+  ultra_mode: false
+
+evolution:
+  # When the automatic fitness/improvement check runs:
+  #   "weekly" (default) — only on the trading week's LAST session, i.e. the
+  #     Friday night session that closes Saturday ~05:00 TPE. Daily sessions
+  #     rarely cross the 30-trade minimum, so daily scoring is gated noise.
+  #   "daily" — every session end (the pre-2.12 behavior).
+  # The 🧬 Bot Evolution button generates an AI improvement plan on demand
+  # regardless of this setting.
+  cadence: "weekly"
+  # true (default): 🧬 runs the full auto-pipeline — plan → candidate codegen
+  # → A/B validation backtest → verdict; a PASS auto-saves the candidate to
+  # the strategy store (deployment stays manual). false: plan-only.
+  # Also enables the WEEKLY automatic run: fires once per week AFTER the
+  # Saturday close (≥ 05:05 TPE, market quiet, week's data complete), with
+  # the verdict sent to Discord.
+  auto_pipeline: true
+  # Validation method for the auto-pipeline:
+  #   "deep" (default) — SEE-spec walk-forward: 90d train / 90d test
+  #     (out-of-sample decides the verdict) + Monte Carlo robustness
+  #     (±10% param jitter; fragile candidates fail). Validation data is
+  #     fetched via the Capital API when connected (~194 days); otherwise
+  #     local data is used and the windows scale down to the available span.
+  #   "simple" — single-window A/B on whatever data is at hand.
+  validation: "deep"
+  # Walk-forward holdout: the most recent N days of trade evidence are
+  # WITHHELD from the AI when it designs the change ("train" = older data
+  # only) and the verdict is decided on this unseen window ("test"). The
+  # cut rolls forward each cycle — this week's holdout becomes next week's
+  # design data.
+  holdout_days: 14
+  # 資金基準（新台幣）：演化評分與驗證回測的「起始權益」。最大回撤百分比
+  # (max_drawdown_pct) 以此為分母，才會是真正的「佔資金比例」。若沒有
+  # 基準，回撤百分比是拿「累積損益的高點」當分母 —— 一路虧損的窗口高點
+  # 為 0，回撤就被記成 0.00%（最好的分數），高點很小的窗口則會爆到
+  # 100–226%。填 0 或負數會退回預設值。
+  #
+  # Capital base (TWD) used as the STARTING EQUITY for the evolution
+  # fitness composite and the evolution validation backtests, so
+  # max_drawdown_pct is a real percentage of capital. Without it the
+  # denominator is the peak of cumulative P&L: a window that never goes
+  # positive reports 0.00% (the best possible score) and a tiny-peak
+  # window reports 100-226%. 0 / negative falls back to the default.
+  # Not a credential; changing it only rescales evolution scores.
+  capital_base_twd: 100000
+  # Fill model for evolution backtests. Master defaults keep legacy
+  # on_close/limit_first/cost_enabled:false for backward compatibility.
+  # Recommended production setting (Honest Fill Model — avoids 15m/30m
+  # same-bar phantom alpha):
+  #   fill_mode: "next_open"
+  #   fill_policy: "stop_first"
+  #   cost_enabled: true
+  fill_model:
+    fill_mode: "on_close"
+    fill_policy: "limit_first"
+    cost_enabled: false
+  # Classes with fewer than 2 rewritable Saturday-grid knobs are excluded
+  # from the weekly run. "none" (default) does not codegen them.
+  # "structural_lane" is the fallback name for the monthly lane. It does
+  # not enable weekly codegen, and it does not run the lane by itself.
+  # The lane is on unless structural_lane.enabled is boolean false.
+  # Any other value is treated as "none".
+  knob_ineligible_fallback: "none"
+  # 僅星期六自動演化：設計窗交易數低於此值時，不呼叫 AI 演化計畫
+  # （0 次 AI 呼叫，水位線不前進），聊天室／Discord 顯示
+  # waiting for sample: N/<門檻>。預設 30，與 fitness.MIN_TRADES 相同，
+  # 只套用在自動路徑。手動「進化」按鈕不受此門檻限制，會記錄
+  # below min_design_trades (N/30), manual override 並仍呼叫 AI。
+  # 已達門檻的自動路徑行為不變。填 0 代表關閉此檢查。
+  # 適應度 composite 的 30 筆 gating 數學不變。
+  #
+  # Saturday/automatic runs only: skip the AI plan call while the
+  # design window has fewer trades than this. The chat/Discord line is
+  # "waiting for sample: N/<threshold>". 0 AI calls, watermark unchanged.
+  # Default 30 (fitness.MIN_TRADES) applies to the automatic path only.
+  # The manual Evolve button is exempt: it logs
+  # "below min_design_trades (N/30), manual override" and still calls
+  # the AI. Bots at or above the threshold keep today's automatic path.
+  # Set 0 to disable the check. Does not change fitness math or gate
+  # semantics. Not a credential.
+  min_design_trades: 30
+  # Phase 2 (D12): thin live design samples use evolution_engine on the
+  # design window (holdout excluded). Default fill model is master's.
+  backtest_design_fallback: true
+  # Phase 2: refresh {bot_dir}/evolution_memory.md via forward_ledger on Saturday
+  # runs (zero LLM) and inject failed/passed idea memory into evolution prompts.
+  forward_memory_enabled: true
+  # Phase 3 + TradingAgents 4-stage research orchestrator (opt-in; recommend-only
+  # N2 paired paper-shadow registration, never auto-deploys real money).
+  research_team_enabled: false
+  # Untouched N1 holdout length (days) for the research_team_enabled path
+  # (defaults to 56 days / 8 weeks per owner-adopted N1 spec).
+  research_holdout_days: 56
+  # Research team proposal mode: "patch" (refine incumbent) or "new_family"
+  # (propose a complementary strategy family to fill portfolio gaps).
+  research_proposal_mode: "patch"
+  # Deterministic Healthy Winner Guard (auto_run Saturday runs only, 0 LLM):
+  # skip mutating strategies that are already performing strongly across full
+  # history and recent trailing window. Manual Evolve button is exempt.
+  healthy_winner_guard:
+    enabled: true
+    min_trades: 30
+    min_pf: 1.35
+    min_win_rate: 0.45
+    max_dd_pct: 20.0
+    trailing_days: 60
+    require_trailing_positive: true
+  # 水位線跳過（訓練窗沒有新交易）時，若距上次出場已達此日曆天數，
+  # 附加一行 idle N days since last exit <date>。預設 7。填 0 代表
+  # 完全不附加這一行。
+  #
+  # On a watermark skip, append "idle N days since last exit <date>"
+  # when the last trade exit is at least this many calendar days ago.
+  # Default 7. Set 0 to disable the idle line entirely. Not a credential.
+  idle_warn_days: 7
+  # P1 promotion gate. Default is "relative" for the exact modes
+  # paper and backtest, now that the Saturday grid scores DSR and PBO.
+  # An invalid paper_gate value falls back to absolute and warns.
+  # An unknown trading mode does the same. Real-money modes ignore
+  # paper_gate and keep the absolute PF floor. Set "absolute" to
+  # restore the old paper rule. real_gate is accepted only as
+  # "absolute"; any other value is ignored.
+  paper_gate: relative
+  real_gate: absolute
+  # Saturday knob search. "grid_batch" (default) pre-registers a grid
+  # over the class's eligible knobs (at most 48 settings, at most 2
+  # knobs together) and picks with DSR, PBO, and the plateau rule.
+  # The model does not pick the setting; it may only explain the
+  # winner. "llm_one" keeps the old one-change plan. Classes that are
+  # not on the knob grid stay on the plan either way.
+  search: grid_batch
+  # Thresholds used when paper_gate is relative. Approved Q2 values.
+  # post_backfill_start empty defers the "≥2 folds after backfill" check
+  # until a span date is set. min_divergent_folds must be >= 2 and
+  # at most 30. Anything outside that falls back to the Q2 default
+  # (≥ 3 divergent folds). DSR / PBO thresholds live under
+  # trial_penalty, not here.
+  relative:
+    min_nonempty_folds: 6
+    min_divergent_folds: 3
+    fold_majority: 0.60
+    bootstrap_alpha: 0.10
+    bootstrap_resamples: 10000
+    bootstrap_seed: 20261024
+    effect_size_sigma: 0.25
+    min_post_backfill_folds: 2
+    post_backfill_start: ""
+    # Must be >= holdout_days. A narrower fold overlaps the OOS window
+    # and falls back to 14, or to holdout_days when that is longer.
+    fold_days: 14
+  # P2 trial penalty and grid caps. DSR must be strictly above dsr_min
+  # and PBO strictly below pbo_max. The caps are hard: a larger
+  # max_settings / max_joint_knobs / max_values_per_knob falls back to
+  # 48 / 2 / 4. plateau_band 0.50 means a neighbour's mean fold Δ has
+  # to sit within 50% of the chosen point's Δ and be positive.
+  # Not a credential.
+  trial_penalty:
+    dsr_min: 0.90
+    pbo_max: 0.50
+    max_settings: 48
+    max_joint_knobs: 2
+    max_values_per_knob: 4
+    plateau_band: 0.50
+  # Recommend-only. A hit writes a log / changelog / report line.
+  # It does not disable the bot, stop evolution, or edit live settings.
+  retire:
+    min_trades: 150
+    pf_below: 0.95
+    # Condition (b) "not improvable" only fires when strategy PF is also below
+    # this ceiling so healthy winners that beat every mutation are never flagged.
+    not_improvable_pf_below: 1.05
+    upper_q: 0.90
+    consecutive_weeks: 4
+    min_eligible_trades: 30
+    idle_days: 7
+    structural_quiet_days: 60
+    bootstrap_resamples: 10000
+    bootstrap_seed: 20261024
+    fold_days: 14
+  # P5 月閘門。預設就是新規則：最新月的台指交易日少於
+  # min_sessions 時併入前一個月；閘門 1 寬限是 1 個標準誤，
+  # 夾在 floor 與 cap 之間；閘門 3 用該寬限的一半。
+  # 要回到舊規則，把 latest_def 設成 max_exit_month、slack.mode 設成 flat。
+  # 不是憑證。
+  #
+  # P5 month gates. The defaults ARE the new rule: a newest month with
+  # fewer than min_sessions TAIFEX trading dates folds into the previous
+  # month, gate 1's allowance is one standard error clamped to
+  # [floor, cap], and gate 3 uses half of that allowance. Opt out with
+  # latest_def: max_exit_month and slack.mode: flat (flat 5,000 TWD,
+  # gate 3 requires Δ ≥ 0). Not a credential.
+  month_gate:
+    # merge_stub（預設）: 該月在價格 K 棒裡的台指交易日少於
+    #   min_sessions 時，併入前一個月。夜盤（15:00 到隔天 05:00）
+    #   算下一個交易日，所以跨午夜的同一夜只算一個日期；週五夜盤
+    #   算到週一。不看日曆天數，也不數成交筆數。
+    # max_exit_month: 停用折疊，最新月永遠是最新出場的 YYYY-MM。
+    #
+    # merge_stub (default): if that month has fewer than min_sessions
+    #   TAIFEX trading dates in the price bars, fold it into the
+    #   previous month. A night session (15:00 through 05:00 the next
+    #   morning) belongs to the next trading day, so one night is one
+    #   date and Friday night maps to Monday. Not a calendar length
+    #   and not a trade count.
+    # max_exit_month: opt out of the fold. Latest stays the newest
+    #   exit month.
+    latest_def: merge_stub
+    min_sessions: 12
+    slack:
+      # scaled（預設）: 閘門 1 寬限 = clamp(k × σ × sqrt(n), floor, cap)。
+      #   σ 是基準策略在先前月份每筆損益的樣本標準差（n−1）。
+      #   n 是候選策略在該區塊的成交筆數。閘門 3 用 gate3_k × 該寬限
+      #   （預設一半）。
+      # flat: 停用縮放。閘門 1 用 flat_twd；閘門 3 仍是 Δ ≥ 0。
+      #
+      # scaled (default): gate 1 slack = clamp(k × σ × sqrt(n), floor, cap).
+      #   σ is the sample standard deviation (n−1) of the baseline's
+      #   per-trade PnL in the prior-months block. n is the candidate's
+      #   trade count in that block. Gate 3 uses gate3_k × that slack
+      #   (default half).
+      # flat: opt out. Gate 1 uses flat_twd; gate 3 stays Δ ≥ 0.
+      mode: scaled
+      flat_twd: 5000
+      k: 1.0
+      gate3_k: 0.5
+      floor: 3000
+      cap: 15000
+  # evolution_history.jsonl lives in each bot directory, next to
+  # evolution_watermark.json. It is append-only: one JSON line per
+  # evolution attempt (skip, no_change, refused, fail, pass). The file
+  # is not size-capped and is not rotated. Growth is left unbounded on
+  # purpose — trimming could drop the weeks a retire streak is derived
+  # from. One weekend line per bot stays small; delete or archive the
+  # file by hand if it ever needs a bound. There is no settings key
+  # for this file. Not a credential.
+  # A second evolution run on the same bot is refused while one is
+  # already running in this process (manual Evolve during the Saturday
+  # auto run, including a structural-lane or propose-mode run). That
+  # guard is in-memory. It does not use the bot's process .lock and it
+  # does not write a state file.
+  # assess_retirement still reads the changelog. Switching that reader
+  # to this history file is a later follow-up.
+  # Saturday auto run. "propose" (default) writes a proposal file with
+  # the verdict evidence and does not promote the pool, write
+  # StrategyStore, or change a bot. "promote" is an explicit opt-in
+  # that keeps the StrategyPool validated-on-PASS path. Propose mode
+  # still appends the same evolution_history.jsonl line. The manual
+  # Evolve button is not this flag.
+  saturday_mode: "propose"
+  # Monthly structural lane. On by default, and still propose-only.
+  # Distinct from the knob grid: one named form, one candidate per bot
+  # per calendar month, no retry, at most 3 outstanding paper
+  # recommendations. It never promotes the pool, writes settings, or
+  # changes a live or paper strategy. Boolean false is the off switch.
+  # A non-boolean enabled value stays off. Graduation is text only.
+  # paper_days inside this block is ignored (Nova Q6: 21 sessions and
+  # 20 paper trades, timeout at 45). The same key elsewhere is not this
+  # warning. ledger_path empty → data/evolution/structural_lane.json.
+  # The month's structural Saturday replaces that day's knob-grid
+  # sweep. Other Saturdays run the grid. The lane uses the same history
+  # file and the same per-bot run guard. It does not add a history cap.
+  # Paper and backtest Q2 use the relative gate. Structural dsr_min
+  # is 0.95; the grid's trial_penalty.dsr_min stays 0.90. The candidate
+  # must beat the baseline on the selection folds. PBO is computed and
+  # shown, and it is not a pass condition (two-column CSCV does not
+  #   discriminate). Real money stays absolute. paper_recommended is text only.
+  # The shared ledger has one process-wide threading lock around
+  # reserve, record, and save. One GUI per tree is the supported
+  # model. There is no cross-process lock and no file lock.
+  structural_lane:
+    enabled: true
+    dsr_min: 0.95              # this lane only; grid trial_penalty.dsr_min stays 0.90
+    per_bot_per_month: 1
+    max_in_paper: 3
+    min_paper_sessions: 21
+    min_paper_trades: 20
+    timeout_sessions: 45
+    ledger_path: ""
+
+# ── News / event framework ─────────────────────────────────────────────
+# Scheduled-event calendar + circuit-breaker signal, both written as JSON
+# by an external n8n workflow. Leave the paths empty to keep the feature
+# off; the bot treats every file as untrusted and fails open on any parse
+# problem, so a broken automation can never halt trading indefinitely.
+#
+# ENABLEMENT IS PER-BOT, not global. `enabled` and `tier2_enabled` below
+# are only the deploy dialog's REMEMBERED DEFAULTS — the checkboxes in
+# 「多空切換 Regime Switching」decide whether THIS bot gets the breaker,
+# and a resumed bot's own session.json overrides these defaults. That is
+# what lets a news-enabled bot run beside an untouched baseline bot
+# without one risk_off flattening both.
+# The paths / max_signal_age_sec / calendar_min_severity below ARE shared
+# by every news-enabled bot (they describe the n8n files themselves).
+news:
+  enabled: false             # dialog default only — per-bot checkbox decides
+  signal_path: ""            # circuit-breaker signal JSON (risk_off / deploy_* / clear)
+  events_path: ""            # scheduled-event calendar JSON (CPI, FOMC, ...)
+  ledger_path: ""            # consumed signal_id ledger — gives exactly-once acting
+  regime_vote_path: ""       # regime-vote sidecar JSON — cross-market confirmation acceleration
+  max_signal_age_sec: 900    # reject signals older than this (15 min)
+  tier2_enabled: false       # dialog default only — per-bot checkbox decides
+                             # true = allow forced-entry event strategies (deploy_short/long)
+  calendar_min_severity: "high"   # "high" | "medium" | "low" — minimum severity that gates a session
+  suppress_scope: "both"     # "both" | "conflicting_leg" — dialog default only;
+                             # the per-bot「方向性暫停 directional」checkbox in the
+                             # deploy dialog decides, and a resumed bot's own
+                             # session.json overrides this default.
+                             # both: any risk_off gates every leg (legacy default)
+                             # conflicting_leg: a directional risk_off gates only the
+                             #   leg it would hurt — bearish gates long legs, bullish
+                             #   gates short legs; a same-direction position is kept
+                             #   and keeps its exit management. Signals without a
+                             #   "direction" field, and severity "critical", always
+                             #   gate both. Suppression auto-expires at the next
+                             #   session boundary unless a fresh risk_off refreshes it.
+  nightly_vote_max_age_h:    # per-source max vote age (hours) for the NIGHTLY lane
+    W2: 4.0                  # W2's edge lives in the ~4h after the fire. The nightly
+                             # lane only reads votes at the ~04:58 classification — the
+                             # END of the session the vote named — and the leg it swings
+                             # goes live at the next 08:45 open, ~20h after a US-session
+                             # fire. Over that lag W2 scored 3/10. Older W2 votes are
+                             # still consumed (deleted), just not shown to the classifier.
+                             # A source not listed here has NO age limit (W3 news and W4
+                             # chips are daily-cadence signals — ageing them out would
+                             # silence them). An empty mapping {} disables the gate.
+  w2_hot_lane_enabled: false # OFF until ship. When true, a W2 vote written
+                             # within w2_hot_lane_admit_max_age_h of fired_at
+                             # is stamped admitted_at so tonight's ~04:58
+                             # classify can keep it even if wall-clock age
+                             # exceeds nightly_vote_max_age_h[W2].
+                             # Admit ≠ deploy / ≠ strategy swap.
+  w2_hot_lane_admit_max_age_h: 4.0  # write-time admit window (hours)
+  regime_vote_thresholds:    # all-symbols-must-breach thresholds for regime vote
+    soxx_pct: 2.5
+    tsm_pct: 2.0
+    qqq_pct: 2.0
+  # W3 RSS+Gemini news scorer
+  rss_feeds:                 # empty = DEFAULT_FEEDS
+    - "https://search.cnbc.com/rs/search/combinedcms/view.xml?partnerId=wrss01&id=100003114"
+    - "https://feeds.bloomberg.com/markets/news.rss"
+    - "https://feeds.marketwatch.com/marketwatch/topstories"
+    - "https://www.investing.com/rss/news.rss"
+    - "https://tw.stock.yahoo.com/rss?category=tw-market"
+    - "https://news.cnyes.com/rss/v1/news/category/tw_stock"
+    - "https://www.taifex.com.tw/cht/11/RSS1"
+    - "https://news.google.com/rss/topics/CAAqJQgKIh9DQkFTRVFvSUwyMHZNRFptTXpJU0JYcG9MVlJYS0FBUAE?hl=zh-TW&gl=TW&ceid=TW:zh-Hant"
+    - "https://news.google.com/rss/search?q=TSMC+OR+%E5%8F%B0%E7%A9%8D%E9%9B%BB&hl=zh-TW&gl=TW&ceid=TW:zh-Hant"
+    - "https://news.google.com/rss/search?q=%E5%8F%B0%E8%82%A1+OR+TAIEX+OR+%E5%8A%A0%E6%AC%8A%E6%8C%87%E6%95%B8&hl=zh-TW&gl=TW&ceid=TW:zh-Hant"
+    - "https://news.google.com/rss/search?q=%E5%A4%A9%E4%B8%8B%E9%9B%9C%E8%AA%8C+%E5%8F%B0%E7%81%A3%E7%B6%93%E6%BF%9F&hl=zh-TW&gl=TW&ceid=TW:zh-Hant"
+    - "https://news.google.com/rss/search?q=%E5%95%86%E6%A5%AD%E9%80%B1%E5%88%8A+%E5%8F%B0%E8%82%A1&hl=zh-TW&gl=TW&ceid=TW:zh-Hant"
+    - "https://www.scmp.com/rss/5/feed"
+  rss_interval_minutes: 30
+  rss_state_file: "data/rss_scorer_state.json"
+  rss_news_log: ""                # W3 per-article history (JSONL) for the dashboard's 新聞訊號 view;
+                                  #   empty = news/news_log.jsonl beside rss_state_file (written as news_log_YYYYMM.jsonl, one file per month, never trimmed)
+  rss_discord: errors             # what W3 posts to discord_webhook — the dashboard's
+                                  #   新聞訊號 view replaces the per-run embed:
+                                  #   off | errors (Gemini failing / recovered) |
+                                  #   changes (errors + vote written) | all (legacy per-run)
+  rss_shadow_score: false         # true = a second Gemini call per article that sees the publish
+                                  #   time and W2's market moves and scores only news not yet priced
+                                  #   in; logged beside the live score (news log + state), never votes.
+                                  #   Doubles Gemini calls. Research only.
+  # 4-layer news signal funnel (Filter -> Deduplicate -> Classify -> Route):
+  #   live   (default) — v2 owns W3 scoring, regime_vote_w3.json, and news_log records
+  #   shadow — runs v2 beside v1 without changing v1's vote/signal; logs v2
+  #            structured fields + stats to news_log / rss_scorer_state.json
+  #   off    — emergency 1-line rollback to legacy v1 scorer
+  rss_pipeline_v2: "live"
+  rss_filter_config: ""           # empty = bundled config/news_filter.yaml
+  rss_embedding_provider: ""      # empty = YAML default ("gemini"); or "lexical" | "none"
+  rss_emit_risk_off: false        # opt-in (strict boolean true): allow v2 live BEARISH
+                                  #   materiality >= 4 (Tier 1/2 + market confirm) to write
+                                  #   signal.json (risk_off, severity: high). Default false = vote-only.
+  discord_webhook: ""             # Discord webhook URL for W2/W3 bridge alerts
+
+# ── Regime switching ───────────────────────────────────────────────────
+# Strategy pair and ADX-based classification thresholds for the regime
+# switching bot. Thresholds default to the RegimeConfig dataclass values;
+# override them here to tune without code changes.
+regime:
+  long_strategy: ""
+  short_strategy: ""
+  adx_enter: 25.0              # ADX above this → trending
+  adx_exit: 20.0               # ADX below this → range-bound
+  adx_strong: 30.0             # fast-track confirmation (must be > adx_enter)
+  confirm_sessions: 2          # consecutive sessions to confirm a regime change
+  flip_pause_sessions: 5       # sessions to freeze after too many flips
+  max_flips_in_window: 3       # max flips before pausing
+  flip_window_sessions: 10     # sliding window for flip counting
+  classify_interval: 3600      # bar interval (seconds) for classification
+  # What to do in a range-bound regime when the technicals show a
+  # directional bias (ema_slope + DI direction agree):
+  #   sit_out    — never trade ranges on bias alone (default)
+  #   short_half — bearish bias → short leg, half size
+  #   long_half  — bullish bias → long leg, half size
+  #   both_half  — either bias → matching leg, half size
+  # Independent of this setting, external votes that meet the quorum
+  # below and agree with the price drift deploy the matching leg at half
+  # size.
+  range_bias_action: sit_out
+  # How many agreeing external votes (W2/W3/W4, one per source) it takes
+  # to accelerate a regime confirmation or open a range-bound probe.
+  # ASYMMETRIC on purpose: going long on external evidence is the
+  # expensive mistake — W2, the loudest voter, is 3/10 right by the time
+  # the nightly lane reads it — while confirming a DOWN read early is the
+  # cheap, protective direction. Conflict-cancel is unchanged and
+  # absolute: ANY opposing vote kills a range-bound probe, quorum or not.
+  # 0 disables votes for that direction entirely.
+  vote_quorum_up: 2
+  vote_quorum_down: 1
+  # May votes open a position out of a FLAT range-bound session?
+  # Default off — external votes may only CONFIRM a trend the technicals
+  # already show, never open a position from flat. Set true to let a
+  # quorum of agreeing votes plus matching EMA drift open a half-size
+  # probe. Note "half" is still 1 lot today (the minimum), so a probe is
+  # a full-size position in practice.
+  vote_range_probe: false
+  # Flip-pause / streak semantics. The defaults below are the CURRENT
+  # rules; flip one to true only to restore the legacy behaviour.
+  # true = a flip pause freezes everything (legacy). false = it freezes
+  # trend ENTRIES only, so the engine can still exit to range-bound and
+  # stop trading a dead trend.
+  pause_freezes_exits: false
+  # true = an exit to range-bound counts toward max_flips_in_window
+  # (legacy). false = only trend entries count, so a calm spell can no
+  # longer help arm a pause.
+  exits_count_as_flips: false
+  # true = a transitional (dead-zone ADX) session zeroes the confirmation
+  # streak (legacy). false = it neither increments nor resets it.
+  transitional_resets_streak: false

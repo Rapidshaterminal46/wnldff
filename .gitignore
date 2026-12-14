@@ -1,0 +1,72 @@
+# free signals: https://194-242-56-10.sslip.io/m/gh
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+dist/
+build/
+*.egg
+
+# Virtual environments
+.venv/
+.venv-build/
+venv/
+env/
+
+# IDE
+.idea/
+.vscode/
+*.swp
+*.swo
+
+# User config (contains credentials)
+settings.yaml
+
+# Local TAIFEX emergency closures (copy from taifex_closures.example.yaml).
+# A missing file is normal. Do not commit real closure dates.
+taifex_closures.yaml
+
+# Local multi-sleeve portfolio config (copy from portfolio.example.yaml).
+portfolio.yaml
+
+# Logs and data
+logs/
+*.log
+*.db
+backtest_trades_*.csv
+
+# Live runtime logs (incl. data/ai_usage.csv — per-machine token spend log)
+data/
+
+# Broker order dumps
+order_data.csv
+
+# AI-generated strategy store (runtime)
+strategies/
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Claude / Gemini — local/runtime scratch stays out; shared configs are committed
+.claude/settings.local.json
+.claude/worktrees/
+.gemini/
+
+# Tailscale / SSH local credentials (never commit)
+.claude/skills/tailscale-ssh/hosts.local.yaml
+**/.ssh/tailscale-hosts.local.yaml
+
+# Capital API SDK (large binaries - download separately)
+CapitalAPI_2.13.57/
+
+# Capital API logs
+CapitalLog_*/
+
+# pytest
+.pytest_cache/
+
+# comtypes generated cache
+comtypes_gen/
+CapitalAPI*.zip
